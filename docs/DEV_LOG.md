@@ -1,5 +1,88 @@
 # 開發紀錄
 
+## 2026-12-22 - v1.16.0
+
+### 目標
+
+新增系統匣常駐模式，讓使用者關閉編輯器視窗後可保留輕量背景行程與 IPC Server，加速工作列捷徑點擊喚醒飛出面板的速度。
+
+### 變更
+
+- `src/TaskbarFolders/TaskbarFolders.csproj`：啟用 `UseWindowsForms`，並移除全域隱式 `System.Windows.Forms`／`System.Drawing` using，避免 WPF 型別衝突。
+- `Models/AppSettings.cs`：新增 `KeepRunningInTray` 設定屬性（預設 `false`）。
+- `Services/TrayIconService.cs`：新增系統匣服務（`NotifyIcon` + 右鍵選單「開啟編輯器」／「結束 TaskbarFolders」，雙擊圖示亦可喚回編輯器）。
+- `ViewModels/EditorViewModel.cs`：新增 `KeepRunningInTray`、`IsKeepRunningInTrayEnabled` 與 `KeepRunningInTrayPersistedChanged` 事件；儲存分類與儲存設定皆保留該欄位，取消關閉設定視窗時會還原未儲存切換。
+- `Views/EditorWindow.xaml.cs`、`Services/StartupCoordinator.cs`、`Services/EditorBootstrap.cs`：註冊 `TrayIconService`；Editor 模式改採 `ShutdownMode.OnExplicitShutdown`，啟用常駐時關閉視窗改為隱藏至系統匣並排程記憶體裁減，由系統匣「結束」觸發完整關閉與未儲存確認。
+- `Views/SettingsWindow.xaml`、`Resources/Strings.resx`：新增「背景常駐」設定區塊與繁體中文文案。
+- `tests/TaskbarFolders.Tests/ConfigServiceTests.cs`：新增 `KeepRunningInTray` 序列化／反序列化測試。
+- `Directory.Build.props`：版本更新為 1.16.0、`FileVersion` 1.16.0.0。
+
+### 問題與解法
+
+- 啟用 `UseWindowsForms` 後若未移除隱式 using 會與 WPF 型別（`Application`、`MessageBox`、`Color` 等）衝突 → 以 `<Using Remove="..." />` 限縮在 `TrayIconService.cs` 內明確引用。
+- 啟用 `UseWindowsForms` 觸發 `WFO0003`（`app.manifest` 內含高 DPI 設定）→ 移除 `app.manifest` 的 `dpiAware`／`dpiAwareness`，改由 `TaskbarFolders.csproj` 的 `<ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>` 設定。
+- 避免使用者僅勾選未儲存即觸發關閉隱藏 → 關閉行為與系統匣顯示狀態僅依已儲存的 `_settings.KeepRunningInTray` 決定。
+
+### 待辦 / 已知限制
+
+- 若搭配 Phase 3 Native Thin Launcher（`tf-launch.exe`），常駐模式點擊工作列捷徑可進一步省下每次啟動的 CLR 成本。
+- 尚未於實機驗證工作列系統匣圖示在高 DPI 螢幕上的顯示與 Windows 11 摺疊匣行為。
+
+## 2026-12-22 - v1.15.0
+
+### 目標
+
+工具列分類改為切換（Toggle）行為：未開啟時點擊開啟分類，已開啟時點擊關閉分類。
+
+### 變更
+
+- `Views/FlyoutWindow.xaml.cs`：新增 `ClosedByDeactivation` 屬性，於 `OnDeactivated` 自動關閉時標記，區分失焦關閉與手動／切換關閉。
+- `Services/FlyoutLauncher.cs`：
+  - 同分類已開啟且超過 200ms 防彈跳時間時，直接關閉飛出面板（不再關閉後重開）。
+  - 記錄失焦關閉的分類 Id 與時間（600ms 抑制視窗），避免點擊工作列圖示時因 `OnDeactivated` 先關閉面板，導致隨後到達的啟動請求誤判為未開啟而立即重開。
+  - 開放 `CloseCurrent()`（自動轉回 UI Dispatcher 執行）並支援 `onDeactivatedClose` 回呼。
+- `Services/FlyoutInstanceGuard.cs`、`Program.cs`、`App.xaml.cs`：
+  - 獨立飛出進程模式新增具名 `EventWaitHandle`（`Local\TaskbarFolders.Flyout.<hash>.Close`）：第二個同分類進程呼叫 `TrySignalClose` 通知既有面板關閉。
+  - 新增失焦關閉標記檔（`flyout-<hash>.close`）與 `ConsumeRecentDeactivatedClose`，處理獨立進程剛因失焦結束並釋放 Mutex 後，立即重啟同一分類時的誤開競態。
+- `tests/TaskbarFolders.Tests/FlyoutInstanceGuardTests.cs`：新增 `TrySignalClose_InvokesRegisteredHandler`、失焦標記視窗內單次抑制與過期／跨分類不影響等 3 項單元測試。
+- `Directory.Build.props`：版本更新為 1.15.0、`FileVersion` 1.15.0.0（`AssemblyVersion` 維持 1.7.0.0）。
+
+### 問題與解法
+
+- Windows 工作列按鈕點擊會先觸發 `Shell_TrayWnd` 搶焦點，使 `FlyoutWindow.OnDeactivated` 在啟動指令到達前就關閉視窗 → 以 600ms 的 `ClosedByDeactivation` 抑制視窗避免立即重開。
+- 獨立飛出模式在第二次啟動時原本直接靜默結束 → 改透過具名 `EventWaitHandle` 主動發送關閉訊號給既有實例。
+- 測試環境沙盒中 `FlyoutIpcTests.Send_DeliversGroupIdAndAcknowledges` 因具名管道受限失敗（本次未修改 IPC 程式碼）；其餘 91 項測試全數通過。
+
+### 待辦 / 已知限制
+
+- 尚未於實機工作列實測「編輯器常駐」與「獨立飛出」兩種模式下的快速連點切換體感（必要時可微調 200ms / 600ms 門檻）。
+
+## 2026-12-22 - v1.14.1
+
+### 目標
+
+加速應用程式啟動（Cold Editor、Cold Flyout 與 Warm Flyout 喚醒），並建立可開關的啟動耗時基準量測。
+
+### 變更
+
+- `Helpers/StartupProfiler.cs`、`Program.cs`、`Services/StartupCoordinator.cs`、`Services/FlyoutLauncher.cs`：新增可開關啟動計時（`--profile-startup` 或環境變數 `TASKBARFOLDERS_PROFILE=1`），預設關閉無額外 I/O。
+- `Directory.Packages.props`、`src/TaskbarFolders/TaskbarFolders.csproj`：移除未使用的 `Microsoft.Extensions.Hosting`，改為直接參考實際使用的 `Microsoft.Extensions.DependencyInjection` 與 `Microsoft.Extensions.Logging`，減少 15+ 個多餘相依 DLL 載入。
+- `Directory.Build.props`：啟用 `PublishReadyToRunComposite`（Release + 指定 RID），並更新版本為 1.14.1 / `FileVersion` 1.14.1.0。
+- `Services/EditorBootstrap.cs`：將 `StartFlyoutServer()` 提前至 `coordinator.StartEditorAsync()` 之前，避免 Editor 啟動瞬間點擊工作列捷徑卡在 400ms IPC connect timeout；進入 Editor 路徑時才載入 `Styles.Editor.xaml`。
+- `Services/IconService.cs`、`Services/EditorBootstrap.cs`：新增 `ClearMemoryCache(bool keepSmallIcons)`，記憶體整理時保留 Flyout 小圖示快取（`<= 48px`），避免二次開啟重新解碼 PNG。
+- `Resources/Styles.xaml`、`Resources/Styles.Editor.xaml`：拆分共用/Flyout 樣式與 Editor 專用樣式，Flyout 冷啟動不再解析 `ComboBox`、`TextBox`、`AccentButtonStyle` 等 ~230 行 XAML。
+- `tests/TaskbarFolders.Tests/IconServiceTests.cs`：新增 `IsSmallIconCacheKey` 單元測試。
+
+### 問題與解法
+
+- `Microsoft.Extensions.Hosting` 經搜尋 `src/` 完全未使用 `IHost`／`HostBuilder`，直接移除並改用實際依賴可大幅精簡載入組件。
+- 5 個編輯器／對話視窗皆共用 Editor 樣式，改於 `EditorBootstrap.StartAsync()` 單次合併至 `Application.Current.Resources.MergedDictionaries`，避免重複 XAML 與重複解析。
+
+### 待辦 / 已知限制
+
+- 進階 Phase 3（Native Thin Launcher 消除點擊工作列捷徑的 CLR 啟動成本 + 系統匣常駐模式）尚未實作，視後續需求與原生工具鏈決定。
+- 尚未於實機量測 `--profile-startup` 與 Composite ReadyToRun 發佈後的啟動毫秒數對比。
+
 ## 2026-11-21 - v1.14.0
 
 ### 目標

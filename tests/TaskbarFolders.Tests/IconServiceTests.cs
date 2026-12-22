@@ -66,4 +66,15 @@ public sealed class IconServiceTests : IDisposable
     {
         Assert.Equal(expected, IconService.GetMaxPixelSize(requestedSize));
     }
+
+    [Theory]
+    [InlineData(@"C:\Apps\app.exe|40", true)]
+    [InlineData(@"uwp:Example.App|48", true)]
+    [InlineData(@"C:\Apps\app.exe|64", false)]
+    [InlineData(@"C:\Apps\app.exe|128", false)]
+    [InlineData(@"C:\Apps\app.exe", false)]
+    public void IsSmallIconCacheKey_MatchesRetentionThreshold(string key, bool expected)
+    {
+        Assert.Equal(expected, IconService.IsSmallIconCacheKey(key));
+    }
 }

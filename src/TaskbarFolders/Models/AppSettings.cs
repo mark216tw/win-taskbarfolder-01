@@ -6,5 +6,7 @@ public sealed class AppSettings
 
     public string Theme { get; set; } = "System";
 
+    public bool KeepRunningInTray { get; set; }
+
     public List<AppGroup> Groups { get; set; } = [];
 }

@@ -91,6 +91,13 @@ public partial class EditorViewModel : ObservableObject
     private string themeMode = "System";
 
     [ObservableProperty]
+    private bool keepRunningInTray;
+
+    public bool IsKeepRunningInTrayEnabled => _settings.KeepRunningInTray;
+
+    public event Action<bool>? KeepRunningInTrayPersistedChanged;
+
+    [ObservableProperty]
     private bool hasUnsavedChanges;
 
     [ObservableProperty]
@@ -111,6 +118,7 @@ public partial class EditorViewModel : ObservableObject
 
         _suppressTheme = true;
         ThemeMode = NormalizeTheme(settings.Theme);
+        KeepRunningInTray = settings.KeepRunningInTray;
         _suppressTheme = false;
         settings.Theme = ThemeMode;
         _theme.Apply(ThemeMode);
@@ -157,11 +165,26 @@ public partial class EditorViewModel : ObservableObject
         if (!_suppressTheme)
         {
             _theme.Apply(value);
-            HasUnsavedSettingsChanges = !string.Equals(
-                NormalizeTheme(value),
-                NormalizeTheme(_settings.Theme),
-                StringComparison.OrdinalIgnoreCase);
+            UpdateHasUnsavedSettingsChanges();
         }
+    }
+
+    partial void OnKeepRunningInTrayChanged(bool value)
+    {
+        if (!_suppressTheme)
+        {
+            UpdateHasUnsavedSettingsChanges();
+        }
+    }
+
+    private void UpdateHasUnsavedSettingsChanges()
+    {
+        HasUnsavedSettingsChanges =
+            !string.Equals(
+                NormalizeTheme(ThemeMode),
+                NormalizeTheme(_settings.Theme),
+                StringComparison.OrdinalIgnoreCase) ||
+            KeepRunningInTray != _settings.KeepRunningInTray;
     }
 
     public void RevertThemeChanges()
@@ -174,6 +197,7 @@ public partial class EditorViewModel : ObservableObject
         var persisted = NormalizeTheme(_settings.Theme);
         _suppressTheme = true;
         ThemeMode = persisted;
+        KeepRunningInTray = _settings.KeepRunningInTray;
         _suppressTheme = false;
         _theme.Apply(persisted);
         HasUnsavedSettingsChanges = false;
@@ -519,13 +543,20 @@ public partial class EditorViewModel : ObservableObject
             {
                 Version = _settings.Version,
                 Theme = NormalizeTheme(ThemeMode),
+                KeepRunningInTray = KeepRunningInTray,
                 Groups = _settings.Groups
             };
 
             await _config.SaveAsync(settings);
 
+            var trayChanged = _settings.KeepRunningInTray != settings.KeepRunningInTray;
             _settings = settings;
             HasUnsavedSettingsChanges = false;
+            if (trayChanged)
+            {
+                KeepRunningInTrayPersistedChanged?.Invoke(settings.KeepRunningInTray);
+            }
+
             ShowStatus(Strings.Get("SettingsSaved"), StatusSeverity.Success);
         }
         catch (Exception ex)
@@ -711,6 +742,7 @@ public partial class EditorViewModel : ObservableObject
             {
                 Version = _settings.Version,
                 Theme = NormalizeTheme(_settings.Theme),
+                KeepRunningInTray = _settings.KeepRunningInTray,
                 Groups = groups
             };
 

@@ -1,4 +1,5 @@
 using System.Windows;
+using Mark.TaskbarFolders.Helpers;
 using Mark.TaskbarFolders.Models;
 using Mark.TaskbarFolders.ViewModels;
 using Mark.TaskbarFolders.Views;
@@ -18,6 +19,7 @@ public sealed class StartupCoordinator
     private readonly ThemeService _theme;
     private readonly WindowPlacementService _placements;
     private readonly MemoryTrimService _memoryTrim;
+    private readonly TrayIconService _trayIcon;
     private readonly ILoggerFactory _loggerFactory;
 
     public StartupCoordinator(
@@ -31,6 +33,7 @@ public sealed class StartupCoordinator
         ThemeService theme,
         WindowPlacementService placements,
         MemoryTrimService memoryTrim,
+        TrayIconService trayIcon,
         ILoggerFactory loggerFactory)
     {
         _config = config;
@@ -43,6 +46,7 @@ public sealed class StartupCoordinator
         _theme = theme;
         _placements = placements;
         _memoryTrim = memoryTrim;
+        _trayIcon = trayIcon;
         _loggerFactory = loggerFactory;
     }
 
@@ -51,6 +55,7 @@ public sealed class StartupCoordinator
         var settingsTask = _config.LoadAsync();
         var placementTask = Task.Run(() => _placements.Load());
         await Task.WhenAll(settingsTask, placementTask);
+        StartupProfiler.Mark("ConfigAndPlacementLoaded");
 
         await ShowEditorAsync(await settingsTask, await placementTask);
     }
@@ -80,8 +85,16 @@ public sealed class StartupCoordinator
         });
 
         var window = new EditorWindow(viewModel, _theme, _placements, placement, _memoryTrim);
+        Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        _trayIcon.Initialize(
+            onOpenEditor: () => Application.Current?.Dispatcher.BeginInvoke(() => EditorBootstrap.ActivateEditorWindow()),
+            onExit: () => Application.Current?.Dispatcher.BeginInvoke(window.RequestExit));
+        _trayIcon.SetVisible(viewModel.IsKeepRunningInTrayEnabled);
+        viewModel.KeepRunningInTrayPersistedChanged += _trayIcon.SetVisible;
+
         window.Show();
         Application.Current.MainWindow = window;
+        StartupProfiler.Mark("EditorWindowShown");
 
         _ = viewModel.LoadSelectedGroupIconsAsync();
     }

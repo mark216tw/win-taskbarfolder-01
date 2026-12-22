@@ -33,6 +33,7 @@ public partial class EditorWindow : Window
     private DropInsertionAdorner? _insertionAdorner;
     private double _draggedOpacity = 1;
     private bool _dropCompleted;
+    private bool _allowClose;
 
     public EditorWindow(
         EditorViewModel viewModel,
@@ -52,6 +53,7 @@ public partial class EditorWindow : Window
         Activated += OnActivated;
         Deactivated += OnDeactivated;
         Closing += OnClosing;
+        Closed += OnClosed;
         ApplySavedPlacement(initialPlacement);
     }
 
@@ -462,8 +464,23 @@ public partial class EditorWindow : Window
         window.ShowDialog();
     }
 
+    public void RequestExit()
+    {
+        _allowClose = true;
+        Close();
+    }
+
     private void OnClosing(object? sender, CancelEventArgs e)
     {
+        if (!_allowClose && _viewModel.IsKeepRunningInTrayEnabled)
+        {
+            e.Cancel = true;
+            SavePlacement();
+            Hide();
+            _memoryTrim?.ScheduleTrim(BackgroundTrimDelay);
+            return;
+        }
+
         if (_viewModel.HasUnsavedChanges)
         {
             var result = MessageBox.Show(
@@ -475,11 +492,20 @@ public partial class EditorWindow : Window
 
             if (result == MessageBoxResult.No)
             {
+                _allowClose = false;
                 e.Cancel = true;
                 return;
             }
         }
 
         SavePlacement();
+    }
+
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        if (Application.Current is { ShutdownMode: ShutdownMode.OnExplicitShutdown })
+        {
+            Application.Current.Shutdown();
+        }
     }
 }

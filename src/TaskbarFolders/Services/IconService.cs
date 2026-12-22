@@ -34,7 +34,35 @@ public sealed class IconService
         _cacheDirectory = cacheDirectory ?? AppPaths.IconCacheDirectory;
     }
 
-    public void ClearMemoryCache() => _memoryCache.Clear();
+    public const int SmallIconRetentionMaxSize = 48;
+
+    public void ClearMemoryCache() => ClearMemoryCache(keepSmallIcons: false);
+
+    public void ClearMemoryCache(bool keepSmallIcons)
+    {
+        if (!keepSmallIcons)
+        {
+            _memoryCache.Clear();
+            return;
+        }
+
+        foreach (var key in _memoryCache.Keys)
+        {
+            if (!IsSmallIconCacheKey(key))
+            {
+                _memoryCache.TryRemove(key, out _);
+            }
+        }
+    }
+
+    internal static bool IsSmallIconCacheKey(string key)
+    {
+        var separator = key.LastIndexOf('|');
+        return separator >= 0 &&
+               int.TryParse(key.AsSpan(separator + 1), out var size) &&
+               size > 0 &&
+               size <= SmallIconRetentionMaxSize;
+    }
 
     public static int PruneDefaultCache() =>
         PruneDefaultCache(AppPaths.IconCacheDirectory, DateTime.UtcNow);

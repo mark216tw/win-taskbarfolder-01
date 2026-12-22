@@ -40,6 +40,16 @@
                 <TextBlock Text="{res:Loc EditorThemeHint}"
                            Style="{StaticResource SubtleTextStyle}"
                            Margin="0,8,0,0" />
+                <TextBlock Text="{res:Loc TraySection}"
+                           Style="{StaticResource SubtleTextStyle}"
+                           Margin="0,14,0,6" />
+                <CheckBox Content="{res:Loc KeepRunningInTray}"
+                          IsChecked="{Binding KeepRunningInTray, Mode=TwoWay}"
+                          Foreground="{DynamicResource TextBrush}"
+                          AutomationProperties.Name="{res:Loc KeepRunningInTray}" />
+                <TextBlock Text="{res:Loc KeepRunningInTrayHint}"
+                           Style="{StaticResource SubtleTextStyle}"
+                           Margin="0,6,0,0" />
             </StackPanel>
         </Border>
 

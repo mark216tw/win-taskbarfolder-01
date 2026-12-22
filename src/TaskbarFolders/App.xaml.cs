@@ -40,7 +40,16 @@ public partial class App : Application
             }
             else
             {
-                _flyout = new FlyoutLauncher();
+                if (FlyoutInstanceGuard.ConsumeRecentDeactivatedClose(
+                    groupId,
+                    TimeSpan.FromMilliseconds(FlyoutLauncher.DeactivateToggleSuppressionMs)))
+                {
+                    Shutdown();
+                    return;
+                }
+
+                _flyout = new FlyoutLauncher(id => FlyoutInstanceGuard.RecordDeactivatedClose(id));
+                FlyoutInstanceGuard.RegisterCloseHandler(groupId, () => _flyout?.CloseCurrent());
                 if (!_flyout.Show(groupId))
                 {
                     Shutdown();

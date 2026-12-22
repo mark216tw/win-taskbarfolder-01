@@ -1,4 +1,5 @@
 using System.Windows;
+using Mark.TaskbarFolders.Helpers;
 using Mark.TaskbarFolders.Resources;
 using Mark.TaskbarFolders.ViewModels;
 using Mark.TaskbarFolders.Views;
@@ -8,7 +9,8 @@ namespace Mark.TaskbarFolders.Services;
 
 public sealed class FlyoutLauncher : IDisposable
 {
-    private const int DebounceMilliseconds = 500;
+    private const int DebounceMilliseconds = 200;
+    internal const int DeactivateToggleSuppressionMs = 600;
     private static readonly TimeSpan PostCloseTrimDelay = TimeSpan.FromSeconds(15);
 
     private readonly StaExecutor? _ownedSta;
@@ -20,13 +22,16 @@ public sealed class FlyoutLauncher : IDisposable
     private readonly TaskbarGeometryService _geometry;
     private readonly ILoggerFactory _loggerFactory;
     private readonly MemoryTrimService? _memoryTrim;
+    private readonly Action<string>? _onDeactivatedClose;
 
     private Window? _currentWindow;
     private string? _currentGroupId;
+    private string? _lastDeactivatedGroupId;
+    private long _lastDeactivatedAt;
     private long _shownAt;
     private bool _disposed;
 
-    public FlyoutLauncher()
+    public FlyoutLauncher(Action<string>? onDeactivatedClose = null)
     {
         var sta = new StaExecutor();
         var loggerFactory = new LoggerFactory();
@@ -35,6 +40,7 @@ public sealed class FlyoutLauncher : IDisposable
         _ownedSta = sta;
         _ownedLoggerFactory = loggerFactory;
         _loggerFactory = loggerFactory;
+        _onDeactivatedClose = onDeactivatedClose;
         _config = new ConfigService(logger: loggerFactory.CreateLogger<ConfigService>());
         _icon = new IconService(sta, loggerFactory.CreateLogger<IconService>());
         _launch = new LaunchService(loggerFactory.CreateLogger<LaunchService>());
@@ -81,6 +87,7 @@ public sealed class FlyoutLauncher : IDisposable
         _memoryTrim?.CancelPendingTrim();
 
         var settings = _config.Load();
+        StartupProfiler.Mark("FlyoutConfigLoaded");
         var group = settings.Groups.FirstOrDefault(
             candidate => candidate.Id.Equals(groupId, StringComparison.OrdinalIgnoreCase));
 
@@ -101,14 +108,28 @@ public sealed class FlyoutLauncher : IDisposable
         if (_currentWindow is not null)
         {
             var sameGroup = string.Equals(_currentGroupId, group.Id, StringComparison.OrdinalIgnoreCase);
-            if (sameGroup && Environment.TickCount64 - _shownAt < DebounceMilliseconds)
+            if (sameGroup)
             {
-                _currentWindow.Activate();
+                if (Environment.TickCount64 - _shownAt < DebounceMilliseconds)
+                {
+                    _currentWindow.Activate();
+                    return true;
+                }
+
+                ClearDeactivatedClose();
+                CloseCurrent();
                 return true;
             }
 
             CloseCurrent();
         }
+        else if (ShouldSuppressReopenAfterDeactivate(group.Id, Environment.TickCount64))
+        {
+            ClearDeactivatedClose();
+            return true;
+        }
+
+        ClearDeactivatedClose();
 
         if (applyTheme)
         {
@@ -132,6 +153,12 @@ public sealed class FlyoutLauncher : IDisposable
                 _currentGroupId = null;
             }
 
+            if (window.ClosedByDeactivation)
+            {
+                RecordDeactivatedClose(group.Id, Environment.TickCount64);
+                _onDeactivatedClose?.Invoke(group.Id);
+            }
+
             _memoryTrim?.ScheduleTrim(PostCloseTrimDelay);
         };
 
@@ -139,12 +166,20 @@ public sealed class FlyoutLauncher : IDisposable
         _currentGroupId = group.Id;
         window.Show();
         _shownAt = Environment.TickCount64;
+        StartupProfiler.Mark("FlyoutWindowShown");
         _ = viewModel.LoadIconsAsync();
         return true;
     }
 
-    private void CloseCurrent()
+    public void CloseCurrent()
     {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(CloseCurrent);
+            return;
+        }
+
         var window = _currentWindow;
         _currentWindow = null;
         _currentGroupId = null;
@@ -152,6 +187,34 @@ public sealed class FlyoutLauncher : IDisposable
         {
             window.Close();
         }
+    }
+
+    internal void RecordDeactivatedClose(string groupId, long nowTickCount)
+    {
+        _lastDeactivatedGroupId = groupId;
+        _lastDeactivatedAt = nowTickCount;
+    }
+
+    internal bool ShouldSuppressReopenAfterDeactivate(string groupId, long nowTickCount)
+    {
+        if (_lastDeactivatedGroupId is null)
+        {
+            return false;
+        }
+
+        if (!string.Equals(_lastDeactivatedGroupId, groupId, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var elapsed = nowTickCount - _lastDeactivatedAt;
+        return elapsed >= 0 && elapsed < DeactivateToggleSuppressionMs;
+    }
+
+    internal void ClearDeactivatedClose()
+    {
+        _lastDeactivatedGroupId = null;
+        _lastDeactivatedAt = 0;
     }
 
     public void Dispose()

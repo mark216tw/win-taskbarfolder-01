@@ -36,6 +36,8 @@ public partial class FlyoutWindow : Window
     private bool _dropCompleted;
     private bool _isDragging;
 
+    public bool ClosedByDeactivation { get; private set; }
+
     public FlyoutWindow(FlyoutViewModel viewModel, TaskbarGeometryService geometry)
     {
         InitializeComponent();
@@ -236,6 +238,7 @@ public partial class FlyoutWindow : Window
 
         if (IsVisible)
         {
+            ClosedByDeactivation = true;
             Close();
         }
     }

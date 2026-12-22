@@ -223,4 +223,20 @@ public sealed class ConfigServiceTests : IDisposable
         Assert.Empty(loaded.Groups);
         Assert.Equal("System", loaded.Theme);
     }
+
+    [Fact]
+    public async Task SaveAndLoadAsync_PreservesKeepRunningInTray()
+    {
+        var service = new ConfigService(_root);
+        await service.SaveAsync(new AppSettings
+        {
+            Theme = "Dark",
+            KeepRunningInTray = true
+        });
+
+        var loaded = await service.LoadAsync();
+
+        Assert.True(loaded.KeepRunningInTray);
+        Assert.Equal("Dark", loaded.Theme);
+    }
 }

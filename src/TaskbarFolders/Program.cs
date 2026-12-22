@@ -14,15 +14,19 @@ public static class Program
     public static int Main(string[] args)
     {
         var groupId = CommandLineParser.ParseGroupId(args);
+        StartupProfiler.Initialize(args, groupId is null ? "editor" : "flyout");
+
         if (groupId is not null)
         {
             if (FlyoutIpc.IsEditorRunning() && FlyoutIpc.TrySend(groupId, FlyoutIpcTimeout))
             {
+                StartupProfiler.Mark("IpcForwarded");
                 return 0;
             }
 
             if (!FlyoutInstanceGuard.TryAcquire(groupId))
             {
+                FlyoutInstanceGuard.TrySignalClose(groupId);
                 return 0;
             }
         }
@@ -31,6 +35,7 @@ public static class Program
 
         var app = new App();
         app.InitializeComponent();
+        StartupProfiler.Mark("AppInitialized");
         return app.Run();
     }
 

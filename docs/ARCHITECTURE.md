@@ -71,14 +71,16 @@ App.OnStartup
        ├─ 若已存在：設定啟動事件後結束
        └─ 若為第一個：啟動背景執行緒等待 Activate 事件
   └─ EditorBootstrap.StartAsync()
+       ├─ 載入編輯器專用樣式 Styles.Editor.xaml
        ├─ 建立 ServiceProvider
+       ├─ 啟動 FlyoutIpcServer（具名管道 Mark.TaskbarFolders.Flyout）
        ├─ StartupCoordinator.StartEditorAsync()
-       │    ├─ ConfigService.LoadAsync()
+       │    ├─ ConfigService.LoadAsync() 與視窗位置並行載入
        │    ├─ EditorViewModel.InitializeAsync()
        │    ├─ 建立並顯示 EditorWindow
-       │    └─ 背景載入全部圖示
-       └─ 啟動 FlyoutIpcServer（具名管道 Mark.TaskbarFolders.Flyout）
-  └─ 背景執行 IconService.PruneDefaultCache()
+       │    ├─ 初始化 TrayIconService（依 KeepRunningInTray 決定是否顯示）
+       │    └─ 背景載入目前分類圖示
+       └─ 背景執行 IconService.PruneDefaultCache()
 ```
 
 單一實例機制使用：
@@ -87,6 +89,8 @@ App.OnStartup
 - `EventWaitHandle`：`Local\TaskbarFolders.Editor.Activate`
 
 第二個執行個體會觸發事件，既有視窗由背景執行緒切回前景，避免同時寫入設定與捷徑。
+
+編輯器模式採用 `ShutdownMode.OnExplicitShutdown`。當 `AppSettings.KeepRunningInTray` 為 `true` 時，關閉編輯器視窗會改為隱藏並保留背景行程與 `FlyoutIpcServer`，由系統匣選單「開啟編輯器」喚回或「結束 TaskbarFolders」完整關閉；未啟用時關閉視窗即結束程式。`TrayIconService` 使用 `NotifyIcon` 提供系統匣圖示與右鍵選單，僅在啟用常駐時顯示。
 
 ### 4.3 飛出面板模式
 
@@ -100,28 +104,34 @@ Program.Main(argv)
             ├─ FlyoutIpc.IsEditorRunning()（檢查 Local\TaskbarFolders.Editor Mutex）
             │    └─ 是：FlyoutIpc.TrySend(groupId) → 成功則結束（由編輯器代開）
             ├─ FlyoutInstanceGuard.TryAcquire(groupId)
-            │    └─ 失敗：代表已有飛出面板程序，直接結束
+            │    ├─ 失敗：先 TrySignalClose(groupId) 通知既有面板收起，再直接結束
+            │    └─ 成功：繼續建立 App
             ├─ 建立 App → app.Run()
-            └─ App.OnStartup → FlyoutLauncher.Show(groupId)
-                 ├─ ConfigService.Load()（同步）
-                 ├─ 依 id 尋找 AppGroup（找不到顯示錯誤）
-                 ├─ 同分類短時間內重複請求只 Activate，不新增視窗
-                 ├─ ThemeService.Apply(settings.Theme)
-                 ├─ 建立 FlyoutViewModel 與 FlyoutWindow
-                 ├─ 套用分類主題色盤
-                 ├─ Show()
-                 └─ 背景載入圖示
+            └─ App.OnStartup
+                 ├─ ConsumeRecentDeactivatedClose（600ms 抑制視窗內直接結束）
+                 ├─ 註冊關閉事件處理（具名 EventWaitHandle）
+                 └─ FlyoutLauncher.Show(groupId)
+                      ├─ ConfigService.Load()（同步）
+                      ├─ 依 id 尋找 AppGroup（找不到顯示錯誤）
+                      ├─ 同分類：200ms 防彈跳內只 Activate；超過則視為切換並關閉面板
+                      ├─ ThemeService.Apply(settings.Theme)
+                      ├─ 建立 FlyoutViewModel 與 FlyoutWindow
+                      ├─ 套用分類主題色盤
+                      ├─ Show()
+                      └─ 背景載入圖示
 ```
 
-編輯器模式會在 `EditorWindow` 顯示後啟動 `FlyoutIpcServer`（具名管道 `Mark.TaskbarFolders.Flyout`）。捷徑觸發的輕量程序只送出 group id 並等待 `OK`，由編輯器以已預熱的服務即時建立飛出面板，不需要重新建立程序。
+編輯器模式會先啟動 `FlyoutIpcServer`（具名管道 `Mark.TaskbarFolders.Flyout`），再載入設定與顯示編輯器視窗。捷徑觸發的輕量程序只送出 group id 並等待 `OK`，由編輯器以已預熱的服務即時建立飛出面板，不需要重新建立程序。啟用背景常駐後，即使編輯器視窗隱藏至系統匣，IPC Server 仍持續運作。
 
-去重機制：
+去重與切換機制：
 
 - `Mutex`：`Local\TaskbarFolders.Flyout.<group hash>`（冷啟動程序唯一）
+- `EventWaitHandle`：`Local\TaskbarFolders.Flyout.<group hash>.Close`（第二個同分類程序通知既有面板關閉）
 - `NamedPipeServerStream`：`Mark.TaskbarFolders.Flyout`（`PipeOptions.CurrentUserOnly`）
-- 快速連點同一捷徑時，500ms 內的第二次請求只會啟用既有視窗，不會產生第二個。
+- 快速連點同一捷徑時，200ms 內的第二次請求只會啟用既有視窗，不會產生第二個；超過 200ms 則切換為關閉面板。
+- 飛出面板因失焦自動關閉時會寫入 `%LocalAppData%\TaskbarFolders\flyout-<hash>.close` 標記，600ms 內的重新啟動請求會被抑制，避免點擊工作列圖示時先關後開。
 
-飛出面板模式不建立 `Microsoft.Extensions.Hosting` 主機，也不載入編輯器相關服務，以縮短冷啟動時間。程序結束時由 `App.OnExit` 釋放 `StaExecutor`、記錄器與實例 Mutex。
+編輯器與飛出面板皆不使用 `Microsoft.Extensions.Hosting` 主機；飛出面板模式也不載入編輯器相關服務，以縮短冷啟動時間。程序結束時由 `App.OnExit` 釋放 `StaExecutor`、記錄器與實例 Mutex。
 
 ## 5. 服務職責
 
@@ -139,9 +149,13 @@ Program.Main(argv)
 | `ThemeService` | 套用淺色／深色字典；依分類主題覆寫視窗資源 |
 | `DialogService` | 封裝確認、錯誤與輸入對話框 |
 | `StaExecutor` | 提供單一 STA 執行緒執行 Shell/COM 操作 |
-| `FlyoutLauncher` | 建立飛出面板所需的最小服務集合 |
+| `FlyoutLauncher` | 建立飛出面板所需的最小服務集合、切換與失焦關閉抑制 |
+| `FlyoutInstanceGuard` | 飛出面板實例 Mutex、跨行程關閉事件與失焦關閉標記 |
+| `TrayIconService` | 系統匣圖示、右鍵選單（開啟編輯器／結束）與雙擊喚回 |
+| `AppFileInfoService` | 讀取執行檔檔案描述與 `.lnk` 目標描述，作為新項目預設名稱 |
 | `EditorBootstrap` | 單一實例、DI 容器與編輯器啟動 |
-| `StartupCoordinator` | 載入設定、建立編輯器 ViewModel 與視窗 |
+| `StartupCoordinator` | 載入設定、建立編輯器 ViewModel 與視窗、初始化系統匣 |
+| `StartupProfiler` | 可開關的啟動階段計時，輸出至記錄檔 |
 | `FileLoggerProvider` | 寫入檔案記錄，1 MB 輪替 |
 
 ## 6. 執行緒模型
@@ -156,9 +170,10 @@ Program.Main(argv)
 
 ```
 AppSettings
-  Version : int
-  Theme   : "System" | "Light" | "Dark"
-  Groups  : List<AppGroup>
+  Version           : int
+  Theme             : "System" | "Light" | "Dark"
+  KeepRunningInTray : bool（預設 false）
+  Groups            : List<AppGroup>
 
 AppGroup
   Id         : string (GUID N 格式)
@@ -184,6 +199,7 @@ AppItem
 {
   "Version": 1,
   "Theme": "System",
+  "KeepRunningInTray": false,
   "Groups": [
     {
       "Id": "d3f1a0c4b5e6478f9a0b1c2d3e4f5a6b",
@@ -294,15 +310,18 @@ yyyy-MM-dd HH:mm:ss.fff [Level] Category: Message
 
 - 啟動前啟用 Multicore JIT（`ProfileOptimization`），編輯器與飛出面板分開記錄設定檔。
 - 飛出面板模式不載入 Hosting 與編輯器服務；設定檔、記錄檔與圖示目錄建立延後至實際寫入時。
-- 編輯器啟動並行載入 `config.json` 與 `window.json`，視窗先顯示，並只載入目前選取分類的圖示。
+- 編輯器啟動並行載入 `config.json` 與 `window.json`，並先啟動 `FlyoutIpcServer` 才顯示視窗，只載入目前選取分類的圖示。
+- 共用／飛出面板樣式（`Styles.xaml`）與編輯器專用樣式（`Styles.Editor.xaml`）分離，飛出面板冷啟動不解析編輯器控制項樣式。
 - 內建圖示與主題選單延遲建立；內建圖示預覽使用 64×64 精簡尺寸，僅在輸出 `.ico` 時繪製 256×256。
-- 應用程式圖示依顯示尺寸上限（48–96 px）縮放與解碼，避免快取過大點陣圖。
-- 單一實例喚醒使用 `ThreadPool.RegisterWaitForSingleObject`，不額外占用常駐背景執行緒。
+- 應用程式圖示依顯示尺寸上限（48–96 px）縮放與解碼，避免快取過大點陣圖；記憶體整理時保留 ≤48 px 的小型圖示快取。
+- 單一實例喚醒與飛出面板關閉通知使用 `ThreadPool.RegisterWaitForSingleObject`，不額外占用常駐背景執行緒。
 - 視窗最小化、背景閒置或飛出面板關閉後，由 `MemoryTrimService` 自動清除暫存快取、執行壓縮 GC 並呼叫 `SetProcessWorkingSetSizeEx` 裁減工作集；停用 `RetainVMGarbageCollection` 讓記憶體能歸還作業系統。
+- 可選的背景常駐模式讓編輯器保留已預熱的服務與 IPC Server，避免每次點擊工作列捷徑重新啟動程序；預設關閉。
 - 開始功能表掃描結果快取 60 秒。
 - 捷徑增量重建，避免每次儲存重寫全部檔案。
-- Release + RuntimeIdentifier 啟用 ReadyToRun，改善冷啟動。
+- Release + RuntimeIdentifier 啟用 ReadyToRun 與 Composite ReadyToRun，改善冷啟動。
 - 記錄檔以累計位元組數輪替，避免每次寫入都 stat 檔案。
+- 可使用 `--profile-startup` 或 `TASKBARFOLDERS_PROFILE=1` 啟用啟動計時，預設不增加 I/O。
 
 ## 11. 例外處理與記錄
 
@@ -323,6 +342,8 @@ yyyy-MM-dd HH:mm:ss.fff [Level] Category: Message
 - 圖示快取清理與 24 小時節流。
 - 記錄檔輪替。
 - 視窗位置正規化與工作區夾取。
+- 飛出面板單一實例關閉訊號、失焦關閉標記抑制視窗，以及小型圖示快取保留判斷。
+- `KeepRunningInTray` 設定序列化與還原。
 
 執行：
 

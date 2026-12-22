@@ -65,8 +65,8 @@ dotnet format TaskbarFolders.sln --verify-no-changes
 
 - `Directory.Build.props`：目標框架、nullable、警告視為錯誤、版本與組件資訊。
 - `Directory.Packages.props`：所有 NuGet 套件版本。
-- `src/TaskbarFolders/TaskbarFolders.csproj`：WPF、應用程式資訊清單、圖示與套件參照。
-- `app.manifest`：`asInvoker`、Per-Monitor V2 DPI、long path aware。
+- `src/TaskbarFolders/TaskbarFolders.csproj`：WPF、`UseWindowsForms`（系統匣 `NotifyIcon`）、`ApplicationHighDpiMode=PerMonitorV2`、圖示與套件參照。
+- `app.manifest`：`asInvoker`、long path aware（高 DPI 由專案屬性設定，避免與 `UseWindowsForms` 衝突）。
 
 不要在 `*.csproj` 寫死套件版本；新增套件時同時更新 `Directory.Packages.props`。
 
@@ -75,9 +75,9 @@ dotnet format TaskbarFolders.sln --verify-no-changes
 版本集中於 `Directory.Build.props`：
 
 ```xml
-<Version>1.9.3</Version>
+<Version>1.16.0</Version>
 <AssemblyVersion>1.7.0.0</AssemblyVersion>
-<FileVersion>1.9.3.0</FileVersion>
+<FileVersion>1.16.0.0</FileVersion>
 ```
 
 - `Version`：`主.次.修`，每次功能變更遞增。

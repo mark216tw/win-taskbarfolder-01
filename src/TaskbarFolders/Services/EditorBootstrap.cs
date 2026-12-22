@@ -51,12 +51,35 @@ public sealed class EditorBootstrap : IDisposable
 
     public async Task StartAsync()
     {
+        EnsureEditorStylesLoaded();
         _services = BuildServices();
+        StartupProfiler.Mark("ServicesBuilt");
+
+        StartFlyoutServer();
+        StartupProfiler.Mark("IpcServerStarted");
 
         var coordinator = _services.GetRequiredService<StartupCoordinator>();
         await coordinator.StartEditorAsync();
+    }
 
-        StartFlyoutServer();
+    private static void EnsureEditorStylesLoaded()
+    {
+        var dictionaries = Application.Current?.Resources.MergedDictionaries;
+        if (dictionaries is null)
+        {
+            return;
+        }
+
+        const string editorStylesUri = "pack://application:,,,/TaskbarFolders;component/Resources/Styles.Editor.xaml";
+        if (dictionaries.Any(d => string.Equals(d.Source?.OriginalString, editorStylesUri, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        dictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri(editorStylesUri, UriKind.Absolute)
+        });
     }
 
     private void StartFlyoutServer()
@@ -134,7 +157,7 @@ public sealed class EditorBootstrap : IDisposable
         }
     }
 
-    private static void ActivateEditorWindow()
+    internal static void ActivateEditorWindow()
     {
         var window = Application.Current?.MainWindow;
         if (window is null)
@@ -177,13 +200,14 @@ public sealed class EditorBootstrap : IDisposable
         services.AddSingleton<TaskbarGeometryService>();
         services.AddSingleton<ThemeService>();
         services.AddSingleton<WindowPlacementService>();
+        services.AddSingleton<TrayIconService>();
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton(sp =>
         {
             var trim = new MemoryTrimService();
             var icons = sp.GetRequiredService<IconService>();
             var discovery = sp.GetRequiredService<DiscoveryService>();
-            trim.RegisterCallback(icons.ClearMemoryCache);
+            trim.RegisterCallback(() => icons.ClearMemoryCache(keepSmallIcons: true));
             trim.RegisterCallback(discovery.Invalidate);
             trim.RegisterCallback(BuiltInIconCatalog.ClearCaches);
             return trim;
