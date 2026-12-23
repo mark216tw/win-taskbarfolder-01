@@ -10,6 +10,8 @@
 
 - `src/TaskbarFolders/Views/EditorWindow.xaml`：將設定按鈕內容由文字 `⋯` 改為 16×16 空心（描邊）向量齒輪 `Path`，外層以 `Viewbox` 搭配 24×24 `Canvas` 等比縮放線寬，顏色綁定按鈕 `Foreground` 以跟隨淺色／深色主題。
 - `Directory.Build.props`：版本更新為 1.16.1、`FileVersion` 1.16.1.0（`AssemblyVersion` 維持 1.7.0.0）。
+- `CHANGELOG.md`、`RELEASE_NOTES.md`：新增 1.16.1 條目，發布說明僅保留本版內容。
+- `docs/DEVELOPMENT.md`：版本範例更新為 1.16.1。
 
 ### 問題與解法
 

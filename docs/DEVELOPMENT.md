@@ -75,9 +75,9 @@ dotnet format TaskbarFolders.sln --verify-no-changes
 版本集中於 `Directory.Build.props`：
 
 ```xml
-<Version>1.16.0</Version>
+<Version>1.16.1</Version>
 <AssemblyVersion>1.7.0.0</AssemblyVersion>
-<FileVersion>1.16.0.0</FileVersion>
+<FileVersion>1.16.1.0</FileVersion>
 ```
 
 - `Version`：`主.次.修`，每次功能變更遞增。
