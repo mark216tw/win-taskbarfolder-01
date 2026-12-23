@@ -29,6 +29,13 @@ internal static class NativeMethods
     internal const int DwmwaWindowCornerPreference = 33;
     internal const int DwmcpRound = 2;
 
+    internal const int WhMouseLl = 14;
+    internal const int WmLButtonDown = 0x0201;
+    internal const int WmRButtonDown = 0x0204;
+    internal const int WmMButtonDown = 0x0207;
+
+    internal delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
     internal static readonly Guid IidIShellItemImageFactory = new("BCC18B79-BA16-442F-80C4-8A59C30C463B");
     internal static readonly Guid IidIShellItem2 = new("7E9FB0D3-919F-4307-AB2E-9B1860310C93");
     internal static readonly Guid IidIEnumShellItems = new("70629033-E363-4A28-A567-0DB78006E6D7");
@@ -141,6 +148,23 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", ExactSpelling = true)]
     internal static extern uint GetCurrentThreadId();
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetModuleHandleW", ExactSpelling = true)]
+    internal static extern IntPtr GetModuleHandle(string? lpModuleName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SetWindowsHookExW", ExactSpelling = true, SetLastError = true)]
+    internal static extern IntPtr SetWindowsHookEx(
+        int idHook,
+        LowLevelMouseProc lpfn,
+        IntPtr hMod,
+        uint dwThreadId);
+
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    internal static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
     [DllImport("kernel32.dll", ExactSpelling = true)]
     internal static extern IntPtr GetCurrentProcess();
 
@@ -184,6 +208,16 @@ internal static class NativeMethods
     {
         public int X;
         public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MsLlHookStruct
+    {
+        public Point Pt;
+        public uint MouseData;
+        public uint Flags;
+        public uint Time;
+        public IntPtr ExtraInfo;
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -1,5 +1,163 @@
 # 開發紀錄
 
+## 2026-12-23 - v1.16.8
+
+### 目標
+
+將系統匣右鍵選單開啟方向由游標左上方改為游標右下方，與其他應用程式一致。
+
+### 變更
+
+- `src/TaskbarFolders/Services/TrayIconService.cs`：
+  - 不再直接指定 `_notifyIcon.ContextMenuStrip`，改由 `MouseUp` 右鍵事件呼叫 `_menu.Show(Cursor.Position, ToolStripDropDownDirection.BelowRight)`。
+  - 顯示前呼叫 `NativeMethods.SetForegroundWindow(_menu.Handle)`，確保點擊選單外部時可正常關閉。
+- `Directory.Build.props`：版本更新為 1.16.8、`FileVersion` 1.16.8.0（`AssemblyVersion` 維持 1.7.0.0）。
+- `CHANGELOG.md`、`RELEASE_NOTES.md`：新增 1.16.8 條目。
+
+### 問題與解法
+
+- WinForms `NotifyIcon.ContextMenuStrip` 內建的 `ShowContextMenu()` 會以 `AboveLeft` 在游標左上方展開 → 改於右鍵 `MouseUp` 手動以 `BelowRight` 展開並設定前景視窗。
+
+### 待辦 / 已知限制
+
+- 尚未於實機目視確認在系統匣主區與溢位面板（`^`）右鍵開啟的定位效果。
+
+## 2026-12-23 - v1.16.7
+
+### 目標
+
+修正系統匣右鍵選單滑鼠懸停底色消失的問題。
+
+### 變更
+
+- `src/TaskbarFolders/Services/TrayIconService.cs`：`TrayMenuRenderer` 新增 `GetHoverBackgroundColor()`，改取 `ColorTable.MenuItemSelectedGradientBegin`（並於透明時 fallback 為 `#D9EBF9`），供 `OnRenderMenuItemBackground` 與 `OnRenderItemText` 共用。
+- `Directory.Build.props`：版本更新為 1.16.7、`FileVersion` 1.16.7.0（`AssemblyVersion` 維持 1.7.0.0）。
+- `CHANGELOG.md`、`RELEASE_NOTES.md`：新增 1.16.7 條目。
+
+### 問題與解法
+
+- 實測本機 `ProfessionalColorTable.MenuItemSelected` 為 `Color [Window]`（白色），與選單底色 `#FDFDFD` 幾乎相同導致懸停底色看不見；`MenuItemSelectedGradientBegin` 為淺藍 `RGB(179, 215, 243)` → 改用 `MenuItemSelectedGradientBegin`。
+
+### 待辦 / 已知限制
+
+- 尚未於實機目視確認最終懸停效果。
+
+## 2026-12-23 - v1.16.6
+
+### 目標
+
+修正系統匣右鍵選單懸停底色未延伸到該列末端、右側留白的問題。
+
+### 變更
+
+- `src/TaskbarFolders/Services/TrayIconService.cs`：
+  - 設定 `ContextMenuStrip.ShowCheckMargin = false`，避免多餘的左側保留寬度。
+  - 新增 `SyncMenuItemWidths()`，於 `Opening` 與 `LayoutCompleted` 將選項寬度同步為 `_menu.DisplayRectangle.Width`。
+  - `TrayMenuRenderer` 覆寫 `OnRenderMenuItemBackground`，懸停時以 `ColorTable.MenuItemSelected` 填滿項目完整寬高 `(0, 0, e.Item.Width, e.Item.Height)`。
+- `Directory.Build.props`：版本更新為 1.16.6、`FileVersion` 1.16.6.0（`AssemblyVersion` 維持 1.7.0.0）。
+- `CHANGELOG.md`、`RELEASE_NOTES.md`：新增 1.16.6 條目。
+
+### 問題與解法
+
+- `AutoSize = false` 時選項寬度固定，但 `ContextMenuStrip` 實際可用寬度會因內部保留空間略寬於 `itemWidth`，加上預設渲染器內縮，導致懸停底色右側留白 → 同步選項寬度並直接填滿項目矩形。
+
+### 待辦 / 已知限制
+
+- 尚未於實機目視確認懸停底色是否完全對齊選單兩側。
+
+## 2026-12-23 - v1.16.5
+
+### 目標
+
+修正滑鼠懸停（hover）於系統匣右鍵選單選項上時，文字變白難以辨識的問題。
+
+### 變更
+
+- `src/TaskbarFolders/Services/TrayIconService.cs`：`TrayMenuRenderer.OnRenderItemText` 改依實際背景色（懸停時取 `ColorTable.MenuItemSelected`，一般狀態取選單 `BackColor`）計算亮度並決定深／淺文字顏色，不再直接使用 `e.TextColor`。
+- `Directory.Build.props`：版本更新為 1.16.5、`FileVersion` 1.16.5.0（`AssemblyVersion` 維持 1.7.0.0）。
+- `CHANGELOG.md`、`RELEASE_NOTES.md`：新增 1.16.5 條目。
+
+### 問題與解法
+
+- WinForms 在 `ToolStripMenuItem` 懸停時傳入的 `e.TextColor` 為白色（`HighlightText`），但 `ToolStripProfessionalRenderer` 的懸停底色為淺色 → 改依實際背景亮度動態選擇深色或白色文字，確保對比度。
+
+### 待辦 / 已知限制
+
+- 尚未於實機目視確認懸停時的顯示效果。
+
+## 2026-12-23 - v1.16.4
+
+### 目標
+
+修正系統匣右鍵選單選項間隔過大與文字未垂直置中的問題。
+
+### 變更
+
+- `src/TaskbarFolders/Services/TrayIconService.cs`：
+  - 移除 `ToolStripMenuItem` 的 `Padding`／`Margin` 與 `ToolStripSeparator` 的額外 `Margin`，避免留白疊加造成間隔過大。
+  - 選項改為 `AutoSize = false`，依 `DeviceDpi` 計算固定高度 `28 DIP` 與一致寬度（文字寬度 + 兩側 `12 DIP`）。
+  - 新增私有 `TrayMenuRenderer`（繼承 `ToolStripProfessionalRenderer`），覆寫 `OnRenderItemText` 以 `TextRenderer.DrawText` 搭配 `TextFormatFlags.VerticalCenter` 在項目完整高度內繪製文字，確保垂直置中。
+  - 選單外框 `Padding` 縮減為 `2 DIP`。
+- `Directory.Build.props`：版本更新為 1.16.4、`FileVersion` 1.16.4.0（`AssemblyVersion` 維持 1.7.0.0）。
+- `CHANGELOG.md`、`RELEASE_NOTES.md`：新增 1.16.4 條目。
+
+### 問題與解法
+
+- 先前同時疊加選單 `Padding`、項目 `Padding`／`Margin` 與分隔線 `Margin`，且 WinForms 預設渲染在 `ToolStripMenuItem.Padding` 非零時會讓 CJK 文字垂直偏移 → 改由 `AutoSize = false` 固定高度並於 `OnRenderItemText` 直接垂直置中繪製。
+
+### 待辦 / 已知限制
+
+- 尚未於實機目視確認高 DPI 多螢幕下的選單高度與置中效果。
+
+## 2026-12-23 - v1.16.3
+
+### 目標
+
+改善常駐系統匣圖示右鍵選單選項間過於壅擠的視覺體驗。
+
+### 變更
+
+- `src/TaskbarFolders/Services/TrayIconService.cs`：
+  - 設定 `ContextMenuStrip.ShowImageMargin = false`，移除未使用的左側圖示欄。
+  - 依系統選單字體建立 `9.5pt` 字型（接近 WPF 介面 `13 DIP`），並於 `Dispose()` 釋放。
+  - 新增 `ApplyMenuSpacing()` 並掛載於 `Opening` 事件，依 `DeviceDpi` 縮放選單外框 `Padding`、項目 `Padding`／`Margin` 與分隔線 `Margin`。
+- `Directory.Build.props`：版本更新為 1.16.3、`FileVersion` 1.16.3.0（`AssemblyVersion` 維持 1.7.0.0）。
+- `CHANGELOG.md`、`RELEASE_NOTES.md`：新增 1.16.3 條目。
+
+### 問題與解法
+
+- WinForms `ContextMenuStrip` 預設 `Padding`／`Margin` 較小且含左側圖示保留區，在高 DPI 與繁體中文環境下顯得壅擠 → 透過 `ShowImageMargin = false`、`9.5pt` 字型與 DPI 縮放後的留白改善。
+
+### 待辦 / 已知限制
+
+- 尚未於實機與高 DPI 多螢幕環境目視確認右鍵選單間距手感。
+
+## 2026-12-23 - v1.16.2
+
+### 目標
+
+修正開啟分類視窗（飛出面板）時，點擊視窗外部偶爾不會關閉的問題。
+
+### 變更
+
+- `src/TaskbarFolders/Helpers/NativeMethods.cs`：新增低階滑鼠勾點（`WH_MOUSE_LL`）相關 P/Invoke 與結構體定義（`SetWindowsHookEx`、`UnhookWindowsHookEx`、`CallNextHookEx`、`GetModuleHandle`、`MsLlHookStruct`）。
+- `src/TaskbarFolders/Views/FlyoutWindow.xaml`：移除 `StackPanel` 上多餘的 `ContextMenuOpening="OnItemContextMenuOpened"`，僅保留 `ContextMenu` 的 `Opened`／`Closed`，避免選單取消開啟時 `_suppressDeactivate` 卡在 `true`。
+- `src/TaskbarFolders/Views/FlyoutWindow.xaml.cs`：
+  - 視窗開啟期間安裝 `WH_MOUSE_LL` 勾點（於 `OnClosed` 立即解除），偵測視窗範圍外的左／右／中鍵點擊並透過 `CloseForOutsideInteraction()` 關閉面板（含 `_closing`、`_suppressDeactivate`、`_shownAt == 0` 與 250ms 防誤關保護）。
+  - 修正 `EnsureForeground()` 僅在 `foregroundThread != 0 && foregroundThread != currentThread` 且 `AttachThreadInput` 成功時才執行配對解除。
+  - 統一 `OnDeactivated` 與 `OnItemContextMenuClosed` 失焦關閉路徑為 `CloseForOutsideInteraction()`。
+- `Directory.Build.props`：版本更新為 1.16.2、`FileVersion` 1.16.2.0（`AssemblyVersion` 維持 1.7.0.0）。
+- `CHANGELOG.md`、`RELEASE_NOTES.md`：新增 1.16.2 條目。
+
+### 問題與解法
+
+- Windows 前景鎖定或 UIPI 限制會讓 `SetForegroundWindow`／`AttachThreadInput` 靜默失敗，導致飛出面板雖為 `Topmost` 顯示在最上層卻未取得焦點，後續點擊外部不會觸發 `Deactivated`；另外若在開啟後 250ms 內失焦被忽略，之後也不再觸發 `Deactivated` → 透過視窗存活期間的 `WH_MOUSE_LL` 勾點直接偵測外部點擊並關閉，與 `OnDeactivated` 互補。
+- `ContextMenuOpening` 早於 `ContextMenu.Opened` 觸發，若中途取消可能造成 `_suppressDeactivate` 未還原 → 改由 `ContextMenu.Opened`／`Closed` 配對管理。
+
+### 待辦 / 已知限制
+
+- 尚未於實機驗證點擊工作列圖示切換開關與高權限視窗外部點擊的體感。
+
 ## 2026-12-23 - v1.16.1
 
 ### 目標

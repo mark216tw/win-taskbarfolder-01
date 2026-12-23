@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -24,7 +25,11 @@ public partial class FlyoutWindow : Window
     private bool _positioned;
     private bool _suppressDeactivate;
     private bool _renameInProgress;
+    private bool _closing;
     private long _shownAt;
+    private IntPtr _windowHandle;
+    private IntPtr _mouseHookHandle;
+    private NativeMethods.LowLevelMouseProc? _mouseHookProc;
     private Point _dragStart;
     private ItemViewModel? _dragCandidate;
     private ItemViewModel? _draggedItem;
@@ -78,6 +83,8 @@ public partial class FlyoutWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _closing = true;
+        UninstallOutsideClickHook();
         _viewModel.CloseRequested -= OnCloseRequested;
         _viewModel.LaunchFailed -= OnLaunchFailed;
         DataContext = null;
@@ -98,6 +105,7 @@ public partial class FlyoutWindow : Window
 
         _positioned = true;
         var handle = new WindowInteropHelper(this).Handle;
+        _windowHandle = handle;
         WindowThemeHelper.ApplyRoundedCorners(this);
         var placement = _geometry.GetPlacement(handle, Width, Height);
 
@@ -107,6 +115,7 @@ public partial class FlyoutWindow : Window
         Height = placement.Height / placement.Scale;
 
         _geometry.ApplyPlacement(handle, placement);
+        InstallOutsideClickHook();
     }
 
     private void OnContentRendered(object? sender, EventArgs e)
@@ -123,17 +132,26 @@ public partial class FlyoutWindow : Window
 
     private void EnsureForeground()
     {
-        var handle = new WindowInteropHelper(this).Handle;
+        var handle = _windowHandle != IntPtr.Zero
+            ? _windowHandle
+            : new WindowInteropHelper(this).Handle;
         if (handle == IntPtr.Zero || NativeMethods.GetForegroundWindow() == handle)
         {
             return;
         }
 
         var foreground = NativeMethods.GetForegroundWindow();
-        var foregroundThread = NativeMethods.GetWindowThreadProcessId(foreground, out _);
+        var foregroundThread = foreground == IntPtr.Zero
+            ? 0
+            : NativeMethods.GetWindowThreadProcessId(foreground, out _);
         var currentThread = NativeMethods.GetCurrentThreadId();
+        var attached = false;
 
-        NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
+        if (foregroundThread != 0 && foregroundThread != currentThread)
+        {
+            attached = NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
+        }
+
         try
         {
             NativeMethods.SetForegroundWindow(handle);
@@ -141,9 +159,73 @@ public partial class FlyoutWindow : Window
         }
         finally
         {
-            NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+            if (attached)
+            {
+                NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+            }
         }
     }
+
+    private void InstallOutsideClickHook()
+    {
+        if (_mouseHookHandle != IntPtr.Zero)
+        {
+            return;
+        }
+
+        _mouseHookProc = MouseHookCallback;
+        var moduleHandle = NativeMethods.GetModuleHandle(null);
+        _mouseHookHandle = NativeMethods.SetWindowsHookEx(
+            NativeMethods.WhMouseLl,
+            _mouseHookProc,
+            moduleHandle,
+            0);
+    }
+
+    private void UninstallOutsideClickHook()
+    {
+        if (_mouseHookHandle != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWindowsHookEx(_mouseHookHandle);
+            _mouseHookHandle = IntPtr.Zero;
+        }
+
+        _mouseHookProc = null;
+    }
+
+    private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && !_closing && !_suppressDeactivate && _shownAt != 0 && _windowHandle != IntPtr.Zero)
+        {
+            var message = (int)wParam;
+            if (message is NativeMethods.WmLButtonDown
+                or NativeMethods.WmRButtonDown
+                or NativeMethods.WmMButtonDown)
+            {
+                try
+                {
+                    if (Environment.TickCount64 - _shownAt >= 250 &&
+                        NativeMethods.GetWindowRect(_windowHandle, out var rect))
+                    {
+                        var hookStruct = Marshal.PtrToStructure<NativeMethods.MsLlHookStruct>(lParam);
+                        if (IsOutsideWindow(rect, hookStruct.Pt.X, hookStruct.Pt.Y))
+                        {
+                            Dispatcher.BeginInvoke(CloseForOutsideInteraction);
+                        }
+                    }
+                }
+                catch
+                {
+                    // Never allow an exception to escape a native hook callback.
+                }
+            }
+        }
+
+        return NativeMethods.CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
+    }
+
+    internal static bool IsOutsideWindow(NativeMethods.Rect rect, int x, int y) =>
+        x < rect.Left || x >= rect.Right || y < rect.Top || y >= rect.Bottom;
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 
@@ -161,7 +243,7 @@ public partial class FlyoutWindow : Window
 
         if (!IsActive)
         {
-            Close();
+            CloseForOutsideInteraction();
         }
     }
 
@@ -224,9 +306,11 @@ public partial class FlyoutWindow : Window
         }
     }
 
-    private void OnDeactivated(object? sender, EventArgs e)
+    private void OnDeactivated(object? sender, EventArgs e) => CloseForOutsideInteraction();
+
+    private void CloseForOutsideInteraction()
     {
-        if (_suppressDeactivate)
+        if (_closing || _suppressDeactivate || _shownAt == 0 || !IsVisible)
         {
             return;
         }
@@ -236,11 +320,9 @@ public partial class FlyoutWindow : Window
             return;
         }
 
-        if (IsVisible)
-        {
-            ClosedByDeactivation = true;
-            Close();
-        }
+        _closing = true;
+        ClosedByDeactivation = true;
+        Close();
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)

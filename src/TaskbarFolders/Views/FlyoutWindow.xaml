@@ -84,8 +84,7 @@
                         <DataTemplate>
                             <StackPanel Width="88"
                                         Margin="0"
-                                        ToolTip="{Binding ToolTip}"
-                                        ContextMenuOpening="OnItemContextMenuOpened">
+                                        ToolTip="{Binding ToolTip}">
                                 <StackPanel.ContextMenu>
                                     <ContextMenu Opened="OnItemContextMenuOpened"
                                                  Closed="OnItemContextMenuClosed">
